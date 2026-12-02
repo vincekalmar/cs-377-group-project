@@ -8,6 +8,7 @@ int fork(void);
 int exit(int) __attribute__((noreturn));
 int wait(int *);
 int waitstat(struct pstats *);
+int setpriority(int);
 int pipe(int *);
 int write(int, const void *, int);
 int read(int, void *, int);

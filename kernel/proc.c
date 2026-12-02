@@ -286,7 +286,7 @@ kfork(void)
   }
   np->sz = p->sz;
 
-  // Children inherit the parent's base scheduling priority.
+  // child inherits the parent base priority
   np->priority = p->priority;
 
   // copy saved user registers.
@@ -503,6 +503,20 @@ int kwaitstat(uint64 addr)  {
   }
 }
 
+// Change the calling process's base priority, leaving aging temporary.
+int
+ksetpriority(int priority)
+{
+  struct proc *p = myproc();
+
+  if (priority < MIN_PRIORITY || priority > MAX_PRIORITY)
+    return -1;
+
+  acquire(&p->lock);
+  p->priority = priority;
+  release(&p->lock);
+  return 0;
+}
 
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
@@ -516,7 +530,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
-  int next_index = 0; // Rotate the scan start to break priority ties fairly.
+  int next_index = 0; // 
 
   c->proc = 0;
   for (;;) {
@@ -531,22 +545,32 @@ scheduler(void)
     struct proc *chosen = 0;
     int best_priority = -1;
 
-    // Find the highest-priority RUNNABLE process. On ties, the
-    // rotating scan start provides round-robin behavior.
+    // choose by base priority plus aging. Rotating scan
+    // mimics round robin on ties
     for (int i = 0; i < NPROC; i++) {
       p = &proc[(next_index + i) % NPROC];
       acquire(&p->lock);
-      if (p->state == RUNNABLE &&
-          (chosen == 0 || p->priority > best_priority)) {
-        chosen = p;
-        best_priority = p->priority;
+      if (p->state == RUNNABLE) {
+        // runnable_start is reset on every transition to RUNNABLE.
+        // Use unsigned tick subtraction so wraparound is handled.
+        uint waited = ticks - (uint)p->runnable_start;
+        uint bonus = waited / AGING_INTERVAL;
+        int effective_priority = p->priority;
+        if (bonus >= (uint)(MAX_PRIORITY - p->priority))
+          effective_priority = MAX_PRIORITY;
+        else
+          effective_priority += (int)bonus;
+
+        if (chosen == 0 || effective_priority > best_priority) {
+          chosen = p;
+          best_priority = effective_priority;
+        }
       }
       release(&p->lock);
     }
 
     if (chosen != 0) {
-      // Another CPU could change the process state after the scan.
-      // Recheck it while holding its lock before switching.
+      // check if cpu could change process state
       acquire(&chosen->lock);
       if (chosen->state == RUNNABLE) {
         chosen->stats.runnable += ticks - chosen->runnable_start;
@@ -554,12 +578,10 @@ scheduler(void)
           chosen->stats.firstRun = ticks;
         chosen->running_start = ticks;
 
-        // The process releases/reacquires its lock around swtch.
         chosen->state = RUNNING;
         c->proc = chosen;
         swtch(&c->context, &chosen->context);
 
-        // Preserve the existing xv6 interrupt bookkeeping.
         mycpu()->intena = 0;
         c->proc = 0;
 
@@ -567,7 +589,6 @@ scheduler(void)
       }
       release(&chosen->lock);
     } else {
-      // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
   }
