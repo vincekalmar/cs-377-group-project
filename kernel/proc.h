@@ -81,6 +81,13 @@ struct trapframe {
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+
+// Base priority and aging limits
+#define MIN_PRIORITY 0
+#define DEFAULT_PRIORITY 10
+#define MAX_PRIORITY 20
+#define AGING_INTERVAL 5
+
 // Per-process state
 struct proc {
   struct spinlock lock;
@@ -91,6 +98,7 @@ struct proc {
   int killed;           // If non-zero, have been killed
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
+  int priority;         // Base priority
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process

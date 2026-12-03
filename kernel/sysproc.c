@@ -45,6 +45,14 @@ sys_waitstat(void)
 }
 
 uint64
+sys_setpriority(void)
+{
+  int priority;
+  argint(0, &priority);
+  return ksetpriority(priority);
+}
+
+uint64
 sys_sbrk(void)
 {
   uint64 addr;

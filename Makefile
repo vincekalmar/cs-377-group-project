@@ -134,6 +134,7 @@ UPROGS=\
 	$U/_echo\
 	$U/_forktest\
 	$U/_schedtest\
+	$U/_prioritytest\
 	$U/_grep\
 	$U/_init\
 	$U/_kill\

@@ -124,6 +124,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->priority = DEFAULT_PRIORITY;
 
   // set stats
   memset(&p->stats, 0, sizeof(p->stats));
@@ -171,6 +172,7 @@ freeproc(struct proc *p)
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
+  p->priority = 0;
   p->name[0] = 0;
   p->chan = 0;
   p->killed = 0;
@@ -283,6 +285,9 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+
+  // child inherits the parent base priority
+  np->priority = p->priority;
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -498,6 +503,20 @@ int kwaitstat(uint64 addr)  {
   }
 }
 
+// Change the calling process's base priority, leaving aging temporary.
+int
+ksetpriority(int priority)
+{
+  struct proc *p = myproc();
+
+  if (priority < MIN_PRIORITY || priority > MAX_PRIORITY)
+    return -1;
+
+  acquire(&p->lock);
+  p->priority = priority;
+  release(&p->lock);
+  return 0;
+}
 
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
@@ -511,6 +530,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+  int next_index = 0; // 
 
   c->proc = 0;
   for (;;) {
@@ -522,33 +542,53 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
+    struct proc *chosen = 0;
+    int best_priority = -1;
+
+    // choose by base priority plus aging. Rotating scan
+    // mimics round robin on ties
+    for (int i = 0; i < NPROC; i++) {
+      p = &proc[(next_index + i) % NPROC];
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
-        p->stats.runnable += ticks - p->runnable_start;
-        if (p->stats.firstRun == 0) p->stats.firstRun = ticks;
-        p->running_start = ticks;
+        // runnable_start is reset on every transition to RUNNABLE.
+        // Use unsigned tick subtraction so wraparound is handled.
+        uint waited = ticks - (uint)p->runnable_start;
+        uint bonus = waited / AGING_INTERVAL;
+        int effective_priority = p->priority;
+        if (bonus >= (uint)(MAX_PRIORITY - p->priority))
+          effective_priority = MAX_PRIORITY;
+        else
+          effective_priority += (int)bonus;
 
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+        if (chosen == 0 || effective_priority > best_priority) {
+          chosen = p;
+          best_priority = effective_priority;
+        }
       }
       release(&p->lock);
     }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    if (chosen != 0) {
+      // check if cpu could change process state
+      acquire(&chosen->lock);
+      if (chosen->state == RUNNABLE) {
+        chosen->stats.runnable += ticks - chosen->runnable_start;
+        if (chosen->stats.firstRun == 0)
+          chosen->stats.firstRun = ticks;
+        chosen->running_start = ticks;
+
+        chosen->state = RUNNING;
+        c->proc = chosen;
+        swtch(&c->context, &chosen->context);
+
+        mycpu()->intena = 0;
+        c->proc = 0;
+
+        next_index = ((int)(chosen - proc) + 1) % NPROC;
+      }
+      release(&chosen->lock);
+    } else {
       asm volatile("wfi");
     }
   }
