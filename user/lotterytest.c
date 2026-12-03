@@ -26,7 +26,7 @@ int main(void) {
   }
 
   // parent, make sure it wins lottery quickly on wakeup
-  settickets(100000);
+  settickets(1000);
   pause(RUN_TICKS);
 
   for (int i = 0; i < N; i++)
