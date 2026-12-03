@@ -43,6 +43,24 @@ proc_mapstacks(pagetable_t kpgtbl)
   }
 }
 
+
+// rng for lottery
+static uint seed = 2463534242U;   // fixed seed
+static struct spinlock rng_lock;
+
+static uint lottery_random(void) {
+  acquire(&rng_lock);
+
+  uint x = seed;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  seed = x;
+  release(&rng_lock);
+
+  return x;
+}
+
 // initialize the proc table.
 void
 procinit(void)
@@ -51,6 +69,8 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&rng_lock, "rng");   // lottery rng lock
+
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -110,6 +130,7 @@ static struct proc *
 allocproc(void)
 {
   struct proc *p;
+  p->tickets = 10;    // starting tickets
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
@@ -283,6 +304,7 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  np->tickets = p->tickets;   // copy tickets
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -522,34 +544,47 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
+    // count tickets held by RUNNABLE processes
+    int tot = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        p->stats.runnable += ticks - p->runnable_start;
-        if (p->stats.firstRun == 0) p->stats.firstRun = ticks;
-        p->running_start = ticks;
-
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
-      }
+      if (p->state == RUNNABLE) { tot += p->tickets; }
       release(&p->lock);
     }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    if (tot == 0) {   // nothing to run
       asm volatile("wfi");
+      continue;
+    }
+
+    // decide winner
+    int win = lottery_random() % tot;
+
+    int count = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+
+      if (p->state == RUNNABLE) {
+        count += p->tickets;
+        if (count > win) {
+          // metrics stuff
+          p->stats.runnable += ticks - p->runnable_start;
+          if (p->stats.firstRun == 0) p->stats.firstRun = ticks;
+          p->running_start = ticks;
+
+          // switch to selected process
+          p->state = RUNNING;
+          c->proc = p;
+          swtch(&c->context, &p->context);
+
+          mycpu()->intena = 0;
+
+          c->proc = 0;
+          release(&p->lock);
+          break;
+        }
+      }
+      release(&p->lock);
     }
   }
 }
