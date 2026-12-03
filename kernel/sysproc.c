@@ -118,3 +118,18 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+
+// set calling process's ticket count for lottery
+uint64 sys_settickets(void) {
+  int n;
+  argint(0, &n);
+  if (n < 1)
+    return -1;  // process has no tickets, can't win
+
+  struct proc *p = myproc();
+  acquire(&p->lock);   // read in lock
+  p->tickets = n;
+  release(&p->lock);
+  return 0;
+}

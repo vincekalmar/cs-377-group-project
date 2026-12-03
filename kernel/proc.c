@@ -45,20 +45,10 @@ proc_mapstacks(pagetable_t kpgtbl)
 
 
 // rng for lottery
-static uint seed = 2463534242U;   // fixed seed
-static struct spinlock rng_lock;
-
+static uint n = 12345;   // fixed seed
 static uint lottery_random(void) {
-  acquire(&rng_lock);
-
-  uint x = seed;
-  x ^= x << 13;
-  x ^= x >> 17;
-  x ^= x << 5;
-  seed = x;
-  release(&rng_lock);
-
-  return x;
+  n = n * 1664525 + 1013904223;
+  return n >> 16;   // use high bits
 }
 
 // initialize the proc table.
@@ -69,7 +59,6 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
-  initlock(&rng_lock, "rng");   // lottery rng lock
 
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
