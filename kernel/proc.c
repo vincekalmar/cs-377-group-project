@@ -119,7 +119,6 @@ static struct proc *
 allocproc(void)
 {
   struct proc *p;
-  p->tickets = 10;    // starting tickets
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
@@ -134,6 +133,8 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+
+  p->tickets = 10;    // starting tickets
 
   // set stats
   memset(&p->stats, 0, sizeof(p->stats));
